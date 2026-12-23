@@ -1,0 +1,61 @@
+name: novaretail
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: novaretail-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-novaretail}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-novaretail_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-novaretail_db}
+    ports:
+      # Host port 5433 -> container 5432 (keeps 5432 free for other local projects)
+      - "5433:5432"
+    volumes:
+      - novaretail_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-novaretail} -d ${POSTGRES_DB:-novaretail_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - novaretail-network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: novaretail-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-novaretail}:${POSTGRES_PASSWORD:-novaretail_secret}@postgres:5432/${POSTGRES_DB:-novaretail_db}
+      SECRET_KEY: ${SECRET_KEY:-dev-super-secret-key-change-in-production-min-32-chars}
+      DEBUG: ${DEBUG:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+    ports:
+      # Host port 8002 -> container 8000 (keeps 8000/8001 free for other local projects)
+      - "8002:8000"
+    volumes:
+      - ./backend:/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - novaretail-network
+
+volumes:
+  novaretail_postgres_data:
+    name: novaretail_postgres_data
+
+networks:
+  novaretail-network:
+    name: novaretail-network
+    driver: bridge
